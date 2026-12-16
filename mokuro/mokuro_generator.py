@@ -6,16 +6,23 @@ from tqdm import tqdm
 from mokuro import __version__
 from mokuro.manga_page_ocr import MangaPageOcr
 from mokuro.utils import dump_json, load_json
+from mokuro.validation import apply_corrections
 from mokuro.volume import Volume
 
 
 class MokuroGenerator:
     def __init__(
-        self, pretrained_model_name_or_path="kha-white/manga-ocr-base", force_cpu=False, disable_ocr=False, **kwargs
+        self,
+        pretrained_model_name_or_path="kha-white/manga-ocr-base",
+        force_cpu=False,
+        disable_ocr=False,
+        corrector=None,
+        **kwargs,
     ):
         self.pretrained_model_name_or_path = pretrained_model_name_or_path
         self.force_cpu = force_cpu
         self.disable_ocr = disable_ocr
+        self.corrector = corrector
         self.kwargs = kwargs
         self.mpocr = None
 
@@ -42,6 +49,7 @@ class MokuroGenerator:
                 dump_json(page, json_path)
 
         img_paths = volume.get_img_paths()
+        previous_pages = []
 
         for img_path_rel in tqdm(img_paths.values(), desc="Processing pages..."):
             try:
@@ -58,6 +66,10 @@ class MokuroGenerator:
                     result = self.mpocr(volume.path_in / img_path_rel)
                     json_path.parent.mkdir(parents=True, exist_ok=True)
                     dump_json(result, json_path)
+
+                if self.corrector is not None:
+                    page = self._validate_page(volume.path_in / img_path_rel, json_path, previous_pages)
+                    previous_pages.append(page)
             except Exception as e:
                 if ignore_errors:
                     logger.error(e)
@@ -65,6 +77,17 @@ class MokuroGenerator:
                     raise e
 
         self.generate_mokuro_file(volume, ignore_errors=ignore_errors)
+
+    def _validate_page(self, img_path, json_path, previous_pages):
+        page = load_json(json_path)
+
+        # each validation costs money, so don't repeat it, and don't send pages without text
+        if "ai_validation" not in page:
+            corrections = self.corrector(img_path, page, previous_pages) if page["blocks"] else []
+            page = apply_corrections(page, corrections, self.corrector.model)
+            dump_json(page, json_path)
+
+        return page
 
     @staticmethod
     def generate_mokuro_file(volume: Volume, ignore_errors=False):
