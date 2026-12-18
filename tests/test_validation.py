@@ -69,6 +69,7 @@ def test_page_without_changes_is_still_marked(page, corrections):
         pytest.param(_correction(corrected=""), id="empty"),
         pytest.param(_correction(corrected="　"), id="only_whitespace"),
         pytest.param(_correction(corrected="ベッドの\n下なら"), id="multiple_lines"),
+        pytest.param(_correction(corrected="ベッドの\r下なら"), id="carriage_return"),
     ],
 )
 def test_skips_bad_correction_but_applies_others(page, bad_correction):

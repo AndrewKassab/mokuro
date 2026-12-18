@@ -31,10 +31,12 @@ class FakeCorrector:
     def __init__(self, events, fail_on=()):
         self.events = events
         self.fail_on = fail_on
+        self.img_paths = []
         self.contexts = []
 
     def __call__(self, img_path, page, previous_pages):
         self.events.append(("validate", img_path.name))
+        self.img_paths.append(img_path)
         self.contexts.append(deepcopy(previous_pages))
         if img_path.name in self.fail_on:
             raise RuntimeError("API error")
@@ -104,6 +106,24 @@ def test_corrected_pages_are_passed_as_context(volume_dir, page):
 
     assert corrector.contexts == [[], [_saved_page(volume_dir, "1.json")]]
     assert corrector.contexts[1][0]["blocks"][0]["lines"] == [CORRECTED_TEXT]
+
+
+def test_corrector_gets_full_image_paths(volume_dir, page):
+    # the real corrector opens the image, so a path relative to the volume wouldn't work
+    corrector = FakeCorrector([])
+
+    _process(volume_dir, page, [], corrector)
+
+    assert corrector.img_paths == [volume_dir / "1.jpg", volume_dir / "2.jpg"]
+
+
+def test_resumed_run_passes_already_validated_pages_as_context(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([], fail_on=["2.jpg"]), ignore_errors=True)
+
+    corrector = FakeCorrector([])
+    _process(volume_dir, page, [], corrector)
+
+    assert corrector.contexts == [[_saved_page(volume_dir, "1.json")]]
 
 
 def test_without_corrector_nothing_is_validated(volume_dir, page):

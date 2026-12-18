@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import pytest
 
 import mokuro.run
@@ -58,6 +61,19 @@ def _run(volume_dir, **kwargs):
     run(str(volume_dir), disable_confirmation=True, legacy_html=False, **kwargs)
 
 
+def _printed_before_prompt(volume_dir, monkeypatch, capsys, **kwargs):
+    """Run with the confirmation prompt and answer no. Returns what was printed before it, or None if never asked."""
+    printed = []
+
+    def answer_no(prompt):
+        printed.append(capsys.readouterr().out)
+        return "no"
+
+    monkeypatch.setattr("builtins.input", answer_no)
+    run(str(volume_dir), legacy_html=False, **kwargs)
+    return printed[0] if printed else None
+
+
 def test_validate_ocr_passes_corrector_with_chosen_model(volume_dir, generators):
     _run(volume_dir, validate_ocr=True, validation_model=MODEL)
 
@@ -80,13 +96,33 @@ def test_without_validate_ocr_there_is_no_corrector(volume_dir, generators):
         pytest.param({}, True, MissingOpenAICorrector, id="no_openai_package"),
     ],
 )
-def test_validate_ocr_setup_problem_stops_before_processing(
-    volume_dir, generators, monkeypatch, run_kwargs, has_api_key, corrector_cls
+def test_validate_ocr_setup_problem_stops_before_confirmation(
+    volume_dir, generators, monkeypatch, capsys, run_kwargs, has_api_key, corrector_cls
 ):
     if not has_api_key:
         monkeypatch.delenv("OPENAI_API_KEY")
     monkeypatch.setattr(mokuro.run, "OpenAICorrector", corrector_cls)
 
-    _run(volume_dir, validate_ocr=True, **run_kwargs)
+    printed = _printed_before_prompt(volume_dir, monkeypatch, capsys, validate_ocr=True, **run_kwargs)
 
+    assert printed is None
     assert generators == []
+
+
+def test_upload_notice_is_shown_before_confirmation(volume_dir, generators, monkeypatch, capsys):
+    printed = _printed_before_prompt(volume_dir, monkeypatch, capsys, validate_ocr=True, validation_model=MODEL)
+
+    assert f"uploaded to OpenAI ({MODEL})" in printed
+
+
+def test_no_upload_notice_without_validate_ocr(volume_dir, generators, monkeypatch, capsys):
+    printed = _printed_before_prompt(volume_dir, monkeypatch, capsys)
+
+    assert "OpenAI" not in printed
+
+
+def test_cli_starts_without_openai_package():
+    # run.py always imports the corrector module, so openai may only be imported when validation is used
+    code = "import sys; sys.modules['openai'] = None; import mokuro.run; mokuro.run.run(version=True)"
+
+    subprocess.run([sys.executable, "-c", code], check=True)

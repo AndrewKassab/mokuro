@@ -78,10 +78,14 @@ class OpenAICorrector:
                 if content.type == "refusal":
                     raise RuntimeError(f"{self.model} refused to validate {img_path}: {content.refusal}")
         if response.status != "completed":
-            raise RuntimeError(f"{self.model} gave an incomplete reply for {img_path}: {response.incomplete_details}")
+            # failed replies explain themselves in error, incomplete ones in incomplete_details
+            reason = response.error or response.incomplete_details
+            raise RuntimeError(f"{self.model} gave no usable reply for {img_path} ({response.status}): {reason}")
 
+        # the request is already billed, so a missing usage report must not fail the page
         usage = response.usage
-        logger.debug(f"{img_path.name}: {usage.input_tokens} input tokens, {usage.output_tokens} output tokens")
+        if usage is not None:
+            logger.debug(f"{img_path.name}: {usage.input_tokens} input tokens, {usage.output_tokens} output tokens")
         return json.loads(response.output_text)["corrections"]
 
     def _prompt(self, page, previous_pages):
