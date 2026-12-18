@@ -1,3 +1,4 @@
+import os
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ from loguru import logger
 from mokuro import MokuroGenerator
 from mokuro import __version__
 from mokuro.legacy.overlay_generator import generate_legacy_html
+from mokuro.openai_corrector import OpenAICorrector
 from mokuro.volume import VolumeCollection
 
 
@@ -24,6 +26,8 @@ def run(
     unzip: bool = False,
     legacy_html: bool = True,
     as_one_file: bool = True,
+    validate_ocr: bool = False,
+    validation_model: str = "gpt-5.6-sol",
     version: bool = False,
 ):
     """
@@ -41,6 +45,8 @@ def run(
         unzip: Extract volumes in zip/cbz format in their original location.
         legacy_html: Enable legacy HTML output. If True, acts as if --unzip is True.
         as_one_file: Applies only to legacy HTML. If False, generate separate CSS and JS files instead of embedding them in the HTML file.
+        validate_ocr: Have an OpenAI model check each page and correct OCR mistakes. The original text is saved for reference in the _ocr folder. Page images are uploaded to OpenAI and billed to your account. Needs an OpenAI API key in OPENAI_API_KEY, and `pip install "mokuro[ai]"`.
+        validation_model: OpenAI model used by --validate_ocr.
         version: Print the version of mokuro and exit.
     """
 
@@ -50,6 +56,21 @@ def run(
 
     if disable_ocr:
         logger.info("Running with OCR disabled")
+
+    # checked before scanning, so a setup problem never surfaces after hours of OCR
+    corrector = None
+    if validate_ocr:
+        if disable_ocr:
+            logger.error("--validate_ocr needs OCR results, so it can't be used with --disable_ocr")
+            return
+        if not os.environ.get("OPENAI_API_KEY"):
+            logger.error("--validate_ocr needs an OpenAI API key in the OPENAI_API_KEY environment variable")
+            return
+        try:
+            corrector = OpenAICorrector(model=validation_model)
+        except ImportError:
+            logger.error('--validate_ocr needs the openai package. Install it with: pip install "mokuro[ai]"')
+            return
 
     if legacy_html:
         logger.warning(
@@ -111,13 +132,22 @@ def run(
     msg = "\nEach of the paths above will be treated as one volume.\n"
     print(msg)
 
+    if corrector is not None:
+        print(
+            f"OCR validation is on: page images will be uploaded to OpenAI ({validation_model}) to check the text, "
+            "and billed to your account. Pages already checked are not sent again.\n"
+        )
+
     if not disable_confirmation:
         inp = input("\nContinue? [yes/no]")
         if inp.lower() not in ("y", "yes"):
             return
 
     mg = MokuroGenerator(
-        pretrained_model_name_or_path=pretrained_model_name_or_path, force_cpu=force_cpu, disable_ocr=disable_ocr
+        pretrained_model_name_or_path=pretrained_model_name_or_path,
+        force_cpu=force_cpu,
+        disable_ocr=disable_ocr,
+        corrector=corrector,
     )
 
     with TemporaryDirectory() as tmp_dir:
