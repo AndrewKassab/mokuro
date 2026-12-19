@@ -88,11 +88,14 @@ def test_only_first_correction_of_a_line_is_applied(page):
 
 
 def test_list_corrections_gives_each_changed_line(page):
-    corrections = [_correction(), _correction(block=0, original="すごいのハッ", corrected="すごいのハッケン！！")]
+    corrections = [
+        _correction(block=0, original="すごいのハッ", corrected="すごいのハッケン！！"),
+        _correction(line=1, original="やつされずに", corrected="ジャマされずに"),
+    ]
 
     result = apply_corrections(page, corrections, MODEL)
 
-    # block 2 has three lines, but only its first was changed
+    # block 2 has three lines, but only its middle one was changed
     assert list_corrections(result) == [
         {
             "block": 0,
@@ -103,10 +106,10 @@ def test_list_corrections_gives_each_changed_line(page):
         },
         {
             "block": 2,
-            "line": 0,
-            "ocr": "ツドの下なら",
-            "corrected": "ベッドの下なら",
-            "line_coords": page["blocks"][2]["lines_coords"][0],
+            "line": 1,
+            "ocr": "やつされずに",
+            "corrected": "ジャマされずに",
+            "line_coords": page["blocks"][2]["lines_coords"][1],
         },
     ]
 

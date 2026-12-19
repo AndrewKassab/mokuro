@@ -68,7 +68,7 @@ class MokuroGenerator:
                     dump_json(result, json_path)
 
                 if self.corrector is not None:
-                    page = self._validate_page(volume.path_in / img_path_rel, json_path, previous_pages)
+                    page = self._validate_page(volume.path_in, img_path_rel, json_path, previous_pages)
                     previous_pages.append(page)
             except Exception as e:
                 if ignore_errors:
@@ -76,12 +76,14 @@ class MokuroGenerator:
                 else:
                     raise e
 
+        # the .mokuro file first, so a failing report never costs the main output
+        self.generate_mokuro_file(volume, ignore_errors=ignore_errors)
         if self.corrector is not None:
             self.write_corrections_report(volume, ignore_errors=ignore_errors)
-        self.generate_mokuro_file(volume, ignore_errors=ignore_errors)
 
-    def _validate_page(self, img_path, json_path, previous_pages):
+    def _validate_page(self, path_in, img_path_rel, json_path, previous_pages):
         page = load_json(json_path)
+        img_path = path_in / img_path_rel
 
         # each validation costs money, so don't repeat it, and don't send pages without text
         if "ai_validation" not in page:
@@ -89,7 +91,7 @@ class MokuroGenerator:
             page = apply_corrections(page, corrections, self.corrector.model)
             dump_json(page, json_path)
             for correction in list_corrections(page):
-                logger.info(f"{img_path.name}: corrected {correction['ocr']} → {correction['corrected']}")
+                logger.info(f"{img_path_rel.as_posix()}: corrected {correction['ocr']} → {correction['corrected']}")
 
         return page
 
@@ -99,17 +101,22 @@ class MokuroGenerator:
         json_paths = volume.get_json_paths()
         img_paths = volume.get_img_paths()
 
-        out = {"volume": volume.name, "pages": len(json_paths), "pages_checked": 0, "corrections": []}
+        # counted from images, so a page that failed OCR shows up as not checked
+        out = {"volume": volume.name, "pages": len(img_paths), "pages_checked": 0, "corrections": []}
 
         for key, json_path_rel in json_paths.items():
             try:
                 page = load_json(volume.path_ocr_cache / json_path_rel)
                 if "ai_validation" not in page:
                     continue
-                out["pages_checked"] += 1
                 img_path = str(img_paths[key]).replace("\\", "/")
-                for correction in list_corrections(page):
-                    out["corrections"].append({"page": img_path, **correction, "model": page["ai_validation"]["model"]})
+                model = page["ai_validation"]["model"]
+                corrections = [
+                    {"page": img_path, **correction, "model": model} for correction in list_corrections(page)
+                ]
+                # counted only once the page is fully read, so a page left out of the report isn't claimed as checked
+                out["pages_checked"] += 1
+                out["corrections"].extend(corrections)
             except Exception as e:
                 if ignore_errors:
                     logger.error(e)

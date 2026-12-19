@@ -4,7 +4,7 @@ import pytest
 from loguru import logger
 
 from mokuro import MokuroGenerator
-from mokuro.utils import load_json
+from mokuro.utils import dump_json, load_json
 from mokuro.volume import VolumeCollection
 
 MODEL = "test-model"
@@ -13,14 +13,17 @@ CORRECTED_TEXT = "ベッドの下なら"
 
 
 class FakeOcr:
-    """Stands in for MangaPageOcr. Returns the same page for every image."""
+    """Stands in for MangaPageOcr. Returns the same page for every image, or fails on chosen pages."""
 
-    def __init__(self, page, events):
+    def __init__(self, page, events, fail_on=()):
         self.page = page
         self.events = events
+        self.fail_on = fail_on
 
     def __call__(self, img_path):
         self.events.append(("ocr", img_path.name))
+        if img_path.name in self.fail_on:
+            raise RuntimeError("OCR error")
         return deepcopy(self.page)
 
 
@@ -73,11 +76,11 @@ def volume_dir(tmp_path):
     return path
 
 
-def _process(volume_dir, page, events, corrector=None, **kwargs):
+def _process(volume_dir, page, events, corrector=None, ocr_fail_on=(), **kwargs):
     vc = VolumeCollection()
     vc.add_path_in(volume_dir)
     mg = MokuroGenerator(corrector=corrector)
-    mg.mpocr = FakeOcr(page, events)
+    mg.mpocr = FakeOcr(page, events, fail_on=ocr_fail_on)
     mg.process_volume(next(iter(vc)), **kwargs)
 
 
@@ -232,16 +235,77 @@ def test_without_corrector_there_is_no_corrections_report(volume_dir, page):
     assert not (volume_dir.parent / "_ocr/vol1.ai_corrections.json").exists()
 
 
-def test_each_correction_is_logged(volume_dir, page):
+def _logged(volume_dir, page, corrector, **kwargs):
     messages = []
     handler_id = logger.add(lambda message: messages.append(message.record["message"]), level="INFO")
     try:
-        _process(volume_dir, page, [], FakeCorrector([]))
+        _process(volume_dir, page, [], corrector, **kwargs)
     finally:
         logger.remove(handler_id)
+    return messages
+
+
+def test_each_correction_is_logged(volume_dir, page):
+    messages = _logged(volume_dir, page, FakeCorrector([]))
 
     assert [m for m in messages if CORRECTED_TEXT in m] == [
         f"1.jpg: corrected {OCR_TEXT} → {CORRECTED_TEXT}",
         f"2.jpg: corrected {OCR_TEXT} → {CORRECTED_TEXT}",
     ]
     assert any(m.startswith("2 AI corrections on 2/2 checked pages, listed in ") for m in messages)
+
+
+def test_corrections_already_logged_are_not_logged_again(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([]))
+
+    messages = _logged(volume_dir, page, FakeCorrector([]))
+
+    assert not [m for m in messages if "corrected" in m]
+
+
+def test_corrections_report_counts_page_that_failed_ocr(volume_dir, page):
+    # a page without OCR results has no page file, but it still wasn't checked
+    _process(volume_dir, page, [], FakeCorrector([]), ocr_fail_on=["2.jpg"], ignore_errors=True)
+
+    report = _report(volume_dir)
+    assert report["pages"] == 2
+    assert report["pages_checked"] == 1
+
+
+def test_corrections_report_and_log_use_paths_within_volume(tmp_path, page):
+    volume_dir = tmp_path / "title" / "vol1"
+    for chapter in ("ch1", "ch2"):
+        (volume_dir / chapter).mkdir(parents=True)
+        (volume_dir / chapter / "1.jpg").touch()
+
+    messages = _logged(volume_dir, page, FakeCorrector([]))
+
+    assert [c["page"] for c in _report(volume_dir)["corrections"]] == ["ch1/1.jpg", "ch2/1.jpg"]
+    assert [m.split(":")[0] for m in messages if "corrected" in m] == ["ch1/1.jpg", "ch2/1.jpg"]
+
+
+def test_corrections_report_skips_unreadable_page_with_ignore_errors(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([]))
+    # only the report reads line coordinates, so this page breaks the report but not the .mokuro file
+    broken = _saved_page(volume_dir, "1.json")
+    broken["blocks"][0]["lines_coords"] = []
+    dump_json(broken, volume_dir.parent / "_ocr/vol1/1.json")
+
+    _process(volume_dir, page, [], FakeCorrector([]), ignore_errors=True)
+
+    report = _report(volume_dir)
+    assert report["pages_checked"] == 1
+    assert [c["page"] for c in report["corrections"]] == ["2.jpg"]
+
+    with pytest.raises(IndexError):
+        _process(volume_dir, page, [], FakeCorrector([]))
+
+
+def test_mokuro_file_is_written_even_if_report_fails(volume_dir, page):
+    # a directory in the report's place makes writing it fail
+    (volume_dir.parent / "_ocr/vol1.ai_corrections.json").mkdir(parents=True)
+
+    with pytest.raises(IsADirectoryError):
+        _process(volume_dir, page, [], FakeCorrector([]))
+
+    assert _mokuro_texts(volume_dir) == [CORRECTED_TEXT, CORRECTED_TEXT]

@@ -35,6 +35,8 @@ body { font-family: sans-serif; margin: 2em auto; max-width: 1100px; color: #222
 .ocr mark { background: #fcc; }
 .corrected mark { background: #cfc; }
 .page { max-width: 100%; margin-top: .5em; }
+.missing { width: 160px; padding: 1em; color: #a00; }
+.full-page { padding: .8em 0 1.5em; border-bottom: 1px solid #ccc; }
 .verdict label { margin-right: 1em; }
 """
 
@@ -72,7 +74,11 @@ def review(volume_path, path_out=None):
 
 
 def build_review_html(report, path_images):
-    rows = [_correction_html(i, correction, path_images) for i, correction in enumerate(report["corrections"], 1)]
+    # grouped by page, so each page image is read and embedded once, however many corrections it has
+    pages = {}
+    for number, correction in enumerate(report["corrections"], 1):
+        pages.setdefault(correction["page"], []).append((number, correction))
+    sections = [_page_html(page, numbered, path_images) for page, numbered in pages.items()]
     models = ", ".join(sorted({c["model"] for c in report["corrections"]})) or "none"
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -87,24 +93,42 @@ def build_review_html(report, path_images):
 {len(report["corrections"])} corrections on {report["pages_checked"]}/{report["pages"]} checked pages.
 Model: {html.escape(models)}. Your verdicts: <strong id="tally"></strong>
 </div>
-{"".join(rows) or "<p>No corrections.</p>"}
+{"".join(sections) or "<p>No corrections.</p>"}
 <script>{SCRIPT}</script>
 </body>
 </html>
 """
 
 
-def _correction_html(number, correction, path_images):
-    img = imread(path_images / correction["page"])
+def _page_html(page, numbered, path_images):
+    img = imread(path_images / page)
+    rows = "".join(_correction_html(number, correction, img) for number, correction in numbered)
+    numbers = ", ".join(f"#{number}" for number, _ in numbered)
+    page_img = _page_with_boxes(img, [(number, correction["line_coords"]) for number, correction in numbered])
+    return f"""{rows}
+<details class="full-page">
+<summary>Full page: {html.escape(page)} ({numbers})</summary>
+<img class="page" src="{_jpeg_data_url(page_img)}" alt="{html.escape(page)}">
+</details>
+"""
+
+
+def _correction_html(number, correction, img):
     ocr_html, corrected_html = _highlight_differences(correction["ocr"], correction["corrected"])
     page = html.escape(correction["page"])
     crop = _crop(img, correction["line_coords"])
-    # enlarged up to 2x, never shrunk past the display size, keeping the aspect ratio
-    scale = min(2, CROP_DISPLAY_SIZE / max(crop.shape[:2]))
-    width, height = round(crop.shape[1] * scale), round(crop.shape[0] * scale)
+    if crop is None:
+        crop_html = '<div class="crop missing">This line\'s box is outside the image.</div>'
+    else:
+        # enlarged up to 2x, never shrunk past the display size, keeping the aspect ratio
+        scale = min(2, CROP_DISPLAY_SIZE / max(crop.shape[:2]))
+        width, height = round(crop.shape[1] * scale), round(crop.shape[0] * scale)
+        crop_html = (
+            f'<img class="crop" src="{_jpeg_data_url(crop)}" width="{width}" height="{height}" alt="line {number}">'
+        )
     return f"""
 <div class="correction">
-<img class="crop" src="{_jpeg_data_url(crop)}" width="{width}" height="{height}" alt="line {number}">
+{crop_html}
 <div class="texts">
 <div class="label meta">#{number} · {page} · block {correction["block"]}, line {correction["line"]}</div>
 <div class="label">OCR</div>
@@ -116,10 +140,6 @@ def _correction_html(number, correction, path_images):
 <label><input type="radio" name="verdict{number}" value="wrong"> Wrong</label>
 <label><input type="radio" name="verdict{number}" value="unsure"> Unsure</label>
 </div>
-<details>
-<summary>Full page</summary>
-<img class="page" src="{_jpeg_data_url(_page_with_box(img, correction["line_coords"]))}" alt="{page}">
-</details>
 </div>
 </div>
 """
@@ -140,16 +160,25 @@ def _highlight_differences(ocr, corrected):
 
 
 def _crop(img, line_coords):
+    """The line with some padding, or None if its box lies outside the image."""
     pts = np.array(line_coords)
     h, w = img.shape[:2]
     x1, y1 = np.maximum(pts.min(axis=0).astype(int) - CROP_PADDING, 0)
     x2, y2 = np.minimum(pts.max(axis=0).astype(int) + CROP_PADDING, [w, h])
+    # an empty or reversed range means the box is outside the image; a negative end would make slicing wrap around
+    if x2 <= x1 or y2 <= y1:
+        return None
     return img[y1:y2, x1:x2]
 
 
-def _page_with_box(img, line_coords):
+def _page_with_boxes(img, numbered_coords):
+    """The page with each line boxed and labeled with its correction number."""
     img = img.copy()
-    cv2.polylines(img, [np.array(line_coords, dtype=np.int32)], isClosed=True, color=(0, 0, 255), thickness=3)
+    for number, line_coords in numbered_coords:
+        pts = np.array(line_coords, dtype=np.int32)
+        cv2.polylines(img, [pts], isClosed=True, color=(0, 0, 255), thickness=3)
+        x, y = pts.min(axis=0)
+        cv2.putText(img, f"#{number}", (int(x), max(int(y) - 8, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
     if img.shape[0] > PAGE_HEIGHT:
         scale = PAGE_HEIGHT / img.shape[0]
         img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)

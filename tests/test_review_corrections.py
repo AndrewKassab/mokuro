@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from mokuro.utils import dump_json
-from tests.review_corrections import CROP_PADDING, PAGE_HEIGHT, _crop, _highlight_differences, _page_with_box, review
+from tests.review_corrections import CROP_PADDING, PAGE_HEIGHT, _crop, _highlight_differences, _page_with_boxes, review
 
 LINE_COORDS = [[100, 50], [130, 50], [130, 250], [100, 250]]
 
@@ -16,15 +16,17 @@ def _report(corrections):
     return {"volume": "vol1", "pages": 2, "pages_checked": 2, "corrections": corrections}
 
 
-def _correction(page="1.jpg", ocr="ツドの下なら", corrected="ベッドの下なら"):
+def _correction(
+    page="1.jpg", ocr="ツドの下なら", corrected="ベッドの下なら", line_coords=LINE_COORDS, model="test-model"
+):
     return {
         "page": page,
         "block": 2,
         "line": 0,
         "ocr": ocr,
         "corrected": corrected,
-        "line_coords": LINE_COORDS,
-        "model": "test-model",
+        "line_coords": line_coords,
+        "model": model,
     }
 
 
@@ -37,10 +39,10 @@ def volume_dir(tmp_path):
     return path
 
 
-def _write_report(volume_dir, corrections):
+def _write_report(volume_dir, corrections, volume="vol1"):
     path_ocr = volume_dir.parent / "_ocr"
     path_ocr.mkdir(exist_ok=True)
-    dump_json(_report(corrections), path_ocr / "vol1.ai_corrections.json")
+    dump_json({**_report(corrections), "volume": volume}, path_ocr / "vol1.ai_corrections.json")
 
 
 def _read_review(volume_dir):
@@ -117,8 +119,76 @@ def test_crop_stays_inside_the_image():
 def test_tall_page_is_shrunk_with_box_drawn():
     img = np.zeros((PAGE_HEIGHT * 2, 800, 3), np.uint8)
 
-    page = _page_with_box(img, LINE_COORDS)
+    page = _page_with_boxes(img, [(1, LINE_COORDS)])
 
     assert page.shape[:2] == (PAGE_HEIGHT, 400)
     assert page.any()
     assert not img.any()
+
+
+def test_page_with_several_corrections_is_embedded_once(volume_dir):
+    _write_report(volume_dir, [_correction(), _correction(ocr="あっ", corrected="あっ！")])
+
+    review(volume_dir)
+
+    page_html = _read_review(volume_dir)
+    crop_size = (200 + 2 * CROP_PADDING, 30 + 2 * CROP_PADDING)
+    assert _image_sizes(page_html) == [crop_size, crop_size, (400, 300)]
+    assert "Full page: 1.jpg (#1, #2)" in page_html
+
+
+def test_line_outside_the_image_gets_a_placeholder(volume_dir):
+    # e.g. the images were resized after OCR
+    outside = [[400, 50], [420, 50], [420, 250], [400, 250]]
+    _write_report(volume_dir, [_correction(line_coords=outside), _correction(page="2.jpg")])
+
+    review(volume_dir)
+
+    page_html = _read_review(volume_dir)
+    assert "outside the image" in page_html
+    assert "#2 · 2.jpg" in page_html
+
+
+def test_names_are_escaped(volume_dir):
+    cv2.imwrite(str(volume_dir / "a&b.jpg"), np.full((400, 300, 3), 255, np.uint8))
+    _write_report(volume_dir, [_correction(page="a&b.jpg", model="<m>")], volume="<vol>")
+
+    review(volume_dir)
+
+    page_html = _read_review(volume_dir)
+    assert "<vol>" not in page_html
+    assert "&lt;vol&gt;" in page_html
+    assert "<m>" not in page_html
+    assert "a&b.jpg" not in page_html
+    assert 'alt="a&amp;b.jpg"' in page_html
+
+
+def test_small_crop_is_enlarged_at_most_twice(volume_dir):
+    _write_report(volume_dir, [_correction(line_coords=[[100, 100], [110, 100], [110, 110], [100, 110]])])
+
+    review(volume_dir)
+
+    size = 2 * (10 + 2 * CROP_PADDING)
+    assert f'width="{size}" height="{size}"' in _read_review(volume_dir)
+
+
+def test_review_writes_to_chosen_path(volume_dir, tmp_path):
+    _write_report(volume_dir, [])
+    path_out = tmp_path / "review.html"
+
+    review(volume_dir, path_out=path_out)
+
+    assert "No corrections." in path_out.read_text(encoding="utf-8")
+    assert not (volume_dir.parent / "_ocr/vol1.ai_corrections.html").exists()
+
+
+@pytest.mark.parametrize(
+    "line_coords",
+    [
+        pytest.param([[400, 10], [420, 10], [420, 50], [400, 50]], id="past_right_edge"),
+        # past the left edge by more than the padding, where slicing would wrap around
+        pytest.param([[-100, 10], [-50, 10], [-50, 50], [-100, 50]], id="past_left_edge"),
+    ],
+)
+def test_crop_outside_the_image_is_none(line_coords):
+    assert _crop(np.zeros((100, 300, 3), np.uint8), line_coords) is None
