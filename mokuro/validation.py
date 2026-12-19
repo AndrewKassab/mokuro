@@ -50,3 +50,21 @@ def _find_problem(page, correction):
     if "\n" in corrected or "\r" in corrected:
         return "corrected text has multiple lines"
     return None
+
+
+def list_corrections(page):
+    """List each line a validation changed, with its OCR text, corrected text and position on the page."""
+    corrections = []
+    for blk_idx, blk in enumerate(page["blocks"]):
+        for line_idx, (ocr, corrected) in enumerate(zip(blk.get("lines_ocr", blk["lines"]), blk["lines"])):
+            if ocr != corrected:
+                corrections.append(
+                    {
+                        "block": blk_idx,
+                        "line": line_idx,
+                        "ocr": ocr,
+                        "corrected": corrected,
+                        "line_coords": blk["lines_coords"][line_idx],
+                    }
+                )
+    return corrections

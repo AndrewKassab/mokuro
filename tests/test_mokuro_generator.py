@@ -1,6 +1,7 @@
 from copy import deepcopy
 
 import pytest
+from loguru import logger
 
 from mokuro import MokuroGenerator
 from mokuro.utils import load_json
@@ -82,6 +83,22 @@ def _process(volume_dir, page, events, corrector=None, **kwargs):
 
 def _saved_page(volume_dir, name):
     return load_json(volume_dir.parent / "_ocr/vol1" / name)
+
+
+def _report(volume_dir):
+    return load_json(volume_dir.parent / "_ocr/vol1.ai_corrections.json")
+
+
+def _report_entry(page, img_name):
+    return {
+        "page": img_name,
+        "block": 0,
+        "line": 0,
+        "ocr": OCR_TEXT,
+        "corrected": CORRECTED_TEXT,
+        "line_coords": page["blocks"][0]["lines_coords"][0],
+        "model": MODEL,
+    }
 
 
 def _mokuro_texts(volume_dir):
@@ -180,3 +197,51 @@ def test_failed_page_raises_but_keeps_ocr(volume_dir, page):
         _process(volume_dir, page, [], FakeCorrector([], fail_on=["1.jpg"]))
 
     assert _saved_page(volume_dir, "1.json") == page
+
+
+def test_corrections_report_lists_each_correction(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([]))
+
+    assert _report(volume_dir) == {
+        "volume": "vol1",
+        "pages": 2,
+        "pages_checked": 2,
+        "corrections": [_report_entry(page, "1.jpg"), _report_entry(page, "2.jpg")],
+    }
+    # the report sits beside the page cache, so it's not read as a page
+    assert _mokuro_texts(volume_dir) == [CORRECTED_TEXT, CORRECTED_TEXT]
+
+
+def test_corrections_report_counts_failed_page_as_unchecked_and_includes_earlier_runs(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([], fail_on=["2.jpg"]), ignore_errors=True)
+
+    report = _report(volume_dir)
+    assert report["pages_checked"] == 1
+    assert report["corrections"] == [_report_entry(page, "1.jpg")]
+
+    _process(volume_dir, page, [], FakeCorrector([]))
+
+    report = _report(volume_dir)
+    assert report["pages_checked"] == 2
+    assert report["corrections"] == [_report_entry(page, "1.jpg"), _report_entry(page, "2.jpg")]
+
+
+def test_without_corrector_there_is_no_corrections_report(volume_dir, page):
+    _process(volume_dir, page, [])
+
+    assert not (volume_dir.parent / "_ocr/vol1.ai_corrections.json").exists()
+
+
+def test_each_correction_is_logged(volume_dir, page):
+    messages = []
+    handler_id = logger.add(lambda message: messages.append(message.record["message"]), level="INFO")
+    try:
+        _process(volume_dir, page, [], FakeCorrector([]))
+    finally:
+        logger.remove(handler_id)
+
+    assert [m for m in messages if CORRECTED_TEXT in m] == [
+        f"1.jpg: corrected {OCR_TEXT} → {CORRECTED_TEXT}",
+        f"2.jpg: corrected {OCR_TEXT} → {CORRECTED_TEXT}",
+    ]
+    assert any(m.startswith("2 AI corrections on 2/2 checked pages, listed in ") for m in messages)

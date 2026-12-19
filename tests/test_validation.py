@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 
 from mokuro.utils import load_json
-from mokuro.validation import apply_corrections
+from mokuro.validation import apply_corrections, list_corrections
 
 MODEL = "test-model"
 
@@ -85,3 +85,32 @@ def test_only_first_correction_of_a_line_is_applied(page):
     result = apply_corrections(page, [_correction(), _correction(corrected="ヘッドの下なら")], MODEL)
 
     assert result["blocks"][2]["lines"][0] == "ベッドの下なら"
+
+
+def test_list_corrections_gives_each_changed_line(page):
+    corrections = [_correction(), _correction(block=0, original="すごいのハッ", corrected="すごいのハッケン！！")]
+
+    result = apply_corrections(page, corrections, MODEL)
+
+    # block 2 has three lines, but only its first was changed
+    assert list_corrections(result) == [
+        {
+            "block": 0,
+            "line": 0,
+            "ocr": "すごいのハッ",
+            "corrected": "すごいのハッケン！！",
+            "line_coords": page["blocks"][0]["lines_coords"][0],
+        },
+        {
+            "block": 2,
+            "line": 0,
+            "ocr": "ツドの下なら",
+            "corrected": "ベッドの下なら",
+            "line_coords": page["blocks"][2]["lines_coords"][0],
+        },
+    ]
+
+
+def test_list_corrections_of_uncorrected_page_is_empty(page):
+    assert list_corrections(page) == []
+    assert list_corrections(apply_corrections(page, [], MODEL)) == []

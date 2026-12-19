@@ -93,6 +93,11 @@ class Volume:
         return self.path_mokuro.parent / "_ocr" / self.path_mokuro.stem
 
     @property
+    def path_ai_corrections(self):
+        # beside the page cache, not inside it, where every .json is read as a page
+        return self.path_ocr_cache.parent / f"{self.path_ocr_cache.name}.ai_corrections.json"
+
+    @property
     def path_title(self):
         return self.path_mokuro.parent
 

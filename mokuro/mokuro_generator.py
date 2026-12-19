@@ -6,7 +6,7 @@ from tqdm import tqdm
 from mokuro import __version__
 from mokuro.manga_page_ocr import MangaPageOcr
 from mokuro.utils import dump_json, load_json
-from mokuro.validation import apply_corrections
+from mokuro.validation import apply_corrections, list_corrections
 from mokuro.volume import Volume
 
 
@@ -76,6 +76,8 @@ class MokuroGenerator:
                 else:
                     raise e
 
+        if self.corrector is not None:
+            self.write_corrections_report(volume, ignore_errors=ignore_errors)
         self.generate_mokuro_file(volume, ignore_errors=ignore_errors)
 
     def _validate_page(self, img_path, json_path, previous_pages):
@@ -86,8 +88,39 @@ class MokuroGenerator:
             corrections = self.corrector(img_path, page, previous_pages) if page["blocks"] else []
             page = apply_corrections(page, corrections, self.corrector.model)
             dump_json(page, json_path)
+            for correction in list_corrections(page):
+                logger.info(f"{img_path.name}: corrected {correction['ocr']} → {correction['corrected']}")
 
         return page
+
+    @staticmethod
+    def write_corrections_report(volume: Volume, ignore_errors=False):
+        # built from the saved pages, so it also covers pages validated in earlier runs
+        json_paths = volume.get_json_paths()
+        img_paths = volume.get_img_paths()
+
+        out = {"volume": volume.name, "pages": len(json_paths), "pages_checked": 0, "corrections": []}
+
+        for key, json_path_rel in json_paths.items():
+            try:
+                page = load_json(volume.path_ocr_cache / json_path_rel)
+                if "ai_validation" not in page:
+                    continue
+                out["pages_checked"] += 1
+                img_path = str(img_paths[key]).replace("\\", "/")
+                for correction in list_corrections(page):
+                    out["corrections"].append({"page": img_path, **correction, "model": page["ai_validation"]["model"]})
+            except Exception as e:
+                if ignore_errors:
+                    logger.error(e)
+                else:
+                    raise
+
+        dump_json(out, volume.path_ai_corrections)
+        logger.info(
+            f"{len(out['corrections'])} AI corrections on {out['pages_checked']}/{out['pages']} checked pages, "
+            f"listed in {volume.path_ai_corrections}"
+        )
 
     @staticmethod
     def generate_mokuro_file(volume: Volume, ignore_errors=False):
