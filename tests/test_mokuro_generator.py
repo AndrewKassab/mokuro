@@ -1,5 +1,7 @@
 from copy import deepcopy
 
+import cv2
+import numpy as np
 import pytest
 from loguru import logger
 
@@ -70,10 +72,14 @@ def page():
 def volume_dir(tmp_path):
     path = tmp_path / "title" / "vol1"
     path.mkdir(parents=True)
-    # the fakes never open the images, so empty files are enough
+    # the fake OCR and AI never open the images, but the review page shows them
     for name in ("1.jpg", "2.jpg"):
-        (path / name).touch()
+        _write_image(path / name)
     return path
+
+
+def _write_image(path):
+    cv2.imwrite(str(path), np.full((100, 100, 3), 255, np.uint8))
 
 
 def _process(volume_dir, page, events, corrector=None, ocr_fail_on=(), **kwargs):
@@ -229,10 +235,30 @@ def test_corrections_report_counts_failed_page_as_unchecked_and_includes_earlier
     assert report["corrections"] == [_report_entry(page, "1.jpg"), _report_entry(page, "2.jpg")]
 
 
+def test_review_page_shows_each_correction(volume_dir, page):
+    _process(volume_dir, page, [], FakeCorrector([]))
+
+    page_html = (volume_dir.parent / "_ocr/vol1.ai_corrections.html").read_text(encoding="utf-8")
+    assert "2 corrections on 2/2 checked pages" in page_html
+    assert "#2 · 2.jpg" in page_html
+
+
+def test_failed_review_page_is_logged_with_ignore_errors_and_raised_without(volume_dir, page):
+    # a directory in the page's place makes writing it fail
+    (volume_dir.parent / "_ocr/vol1.ai_corrections.html").mkdir(parents=True)
+
+    _process(volume_dir, page, [], FakeCorrector([]), ignore_errors=True)
+    assert _report(volume_dir)["pages_checked"] == 2
+
+    with pytest.raises(IsADirectoryError):
+        _process(volume_dir, page, [], FakeCorrector([]))
+
+
 def test_without_corrector_there_is_no_corrections_report(volume_dir, page):
     _process(volume_dir, page, [])
 
     assert not (volume_dir.parent / "_ocr/vol1.ai_corrections.json").exists()
+    assert not (volume_dir.parent / "_ocr/vol1.ai_corrections.html").exists()
 
 
 def _logged(volume_dir, page, corrector, **kwargs):
@@ -276,7 +302,7 @@ def test_corrections_report_and_log_use_paths_within_volume(tmp_path, page):
     volume_dir = tmp_path / "title" / "vol1"
     for chapter in ("ch1", "ch2"):
         (volume_dir / chapter).mkdir(parents=True)
-        (volume_dir / chapter / "1.jpg").touch()
+        _write_image(volume_dir / chapter / "1.jpg")
 
     messages = _logged(volume_dir, page, FakeCorrector([]))
 

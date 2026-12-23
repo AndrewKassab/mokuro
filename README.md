@@ -145,6 +145,8 @@ You need an API key from the [OpenAI platform](https://platform.openai.com/api-k
 - The original text is kept for reference in the `_ocr` folder.
 - Every correction is listed in `_ocr/<volume>.ai_corrections.json`: the page, the original text and the corrected text.
   Each correction is also printed while mokuro runs.
+- To check the corrections, open `_ocr/<volume>.ai_corrections.html` in a browser. It shows each corrected line's image
+  next to the original and corrected text, and the full page with the line marked. Worth a look before sharing the `.mokuro` file.
 
 The model only corrects lines mokuro already found. It can't add text mokuro missed, or split or merge lines.
 

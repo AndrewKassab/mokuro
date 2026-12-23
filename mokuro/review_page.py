@@ -1,23 +1,16 @@
-"""Turn a volume's AI corrections report into an HTML page for checking each correction by eye.
+"""An HTML page for checking each AI correction by eye, written beside the corrections report.
 
-    python tests/review_corrections.py /path/to/manga/vol1
-
-Run it on a volume processed with --validate_ocr. It writes _ocr/<volume>.ai_corrections.html beside the report.
 Images are embedded, so the page can be opened or moved anywhere.
 """
 
 import base64
 import html
 from difflib import SequenceMatcher
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import cv2
-import fire
 import numpy as np
 
-from mokuro.utils import imread, load_json
-from mokuro.volume import Volume
+from mokuro.utils import imread
 
 CROP_PADDING = 20
 CROP_DISPLAY_SIZE = 320  # longest side on screen; line crops are only a few dozen pixels wide
@@ -51,26 +44,8 @@ tally();
 """
 
 
-def review(volume_path, path_out=None):
-    """
-    Args:
-        volume_path: The volume, as passed to mokuro: a directory, zip or cbz file.
-        path_out: Where to write the HTML page. Defaults to _ocr/<volume>.ai_corrections.html.
-    """
-    volume = Volume(Path(volume_path).expanduser().absolute())
-    if not volume.path_ai_corrections.is_file():
-        raise FileNotFoundError(
-            f"No corrections report at {volume.path_ai_corrections}. Run mokuro --validate_ocr first."
-        )
-    report = load_json(volume.path_ai_corrections)
-    path_out = Path(path_out) if path_out else volume.path_ai_corrections.with_suffix(".html")
-
-    with TemporaryDirectory() as tmp_dir:
-        volume.unzip(Path(tmp_dir))
-        page_html = build_review_html(report, volume.path_in)
-
-    path_out.write_text(page_html, encoding="utf-8")
-    print(f"{len(report['corrections'])} corrections written to {path_out}")
+def write_review_page(report, path_images, path_out):
+    path_out.write_text(build_review_html(report, path_images), encoding="utf-8")
 
 
 def build_review_html(report, path_images):
@@ -190,7 +165,3 @@ def _jpeg_data_url(img):
     if not ok:
         raise ValueError("Could not encode image as JPEG")
     return f"data:image/jpeg;base64,{base64.b64encode(buf).decode()}"
-
-
-if __name__ == "__main__":
-    fire.Fire(review)

@@ -5,6 +5,7 @@ from tqdm import tqdm
 
 from mokuro import __version__
 from mokuro.manga_page_ocr import MangaPageOcr
+from mokuro.review_page import write_review_page
 from mokuro.utils import dump_json, load_json
 from mokuro.validation import apply_corrections, list_corrections
 from mokuro.volume import Volume
@@ -128,6 +129,15 @@ class MokuroGenerator:
             f"{len(out['corrections'])} AI corrections on {out['pages_checked']}/{out['pages']} checked pages, "
             f"listed in {volume.path_ai_corrections}"
         )
+
+        try:
+            write_review_page(out, volume.path_in, volume.path_ai_review)
+        except Exception as e:
+            if ignore_errors:
+                logger.error(e)
+                return
+            raise
+        logger.info(f"To check each correction against the image, open {volume.path_ai_review} in a browser")
 
     @staticmethod
     def generate_mokuro_file(volume: Volume, ignore_errors=False):

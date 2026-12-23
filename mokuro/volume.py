@@ -98,6 +98,10 @@ class Volume:
         return self.path_ocr_cache.parent / f"{self.path_ocr_cache.name}.ai_corrections.json"
 
     @property
+    def path_ai_review(self):
+        return self.path_ai_corrections.with_suffix(".html")
+
+    @property
     def path_title(self):
         return self.path_mokuro.parent
 
