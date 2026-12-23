@@ -88,6 +88,8 @@ def test_corrector_sends_page_text_and_image_and_returns_corrections(page, img_p
         "schema": CORRECTIONS_SCHEMA,
         "strict": True,
     }
+    # the model's own default applies unless an effort is chosen
+    assert "reasoning" not in request
     text, image = _sent_content(client)
     assert "block 1, line 0: ツドの下なら" in text["text"]
     assert "previous pages" not in text["text"]
@@ -98,6 +100,14 @@ def test_corrector_sends_page_text_and_image_and_returns_corrections(page, img_p
     assert header == "data:image/jpeg;base64"
     decoded = cv2.imdecode(np.frombuffer(base64.b64decode(data), np.uint8), cv2.IMREAD_COLOR)
     assert decoded.shape == (60, 40, 3)
+
+
+def test_corrector_sends_chosen_reasoning_effort(page, img_path):
+    client = FakeClient(_response())
+
+    OpenAICorrector(model=MODEL, client=client, reasoning_effort="low")(img_path, page, [])
+
+    assert client.requests[0]["reasoning"] == {"effort": "low"}
 
 
 def test_corrector_sends_text_of_last_previous_pages_with_text(page, img_path):

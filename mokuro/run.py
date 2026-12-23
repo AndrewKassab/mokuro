@@ -28,6 +28,7 @@ def run(
     as_one_file: bool = True,
     validate_ocr: bool = False,
     validation_model: str = "gpt-5.6-sol",
+    validation_effort: Optional[str] = None,
     version: bool = False,
 ):
     """
@@ -47,6 +48,7 @@ def run(
         as_one_file: Applies only to legacy HTML. If False, generate separate CSS and JS files instead of embedding them in the HTML file.
         validate_ocr: Have an OpenAI model check each page and correct OCR mistakes. The original text is saved for reference in the _ocr folder. Page images are uploaded to OpenAI and billed to your account. Needs an OpenAI API key in OPENAI_API_KEY, and `pip install "mokuro[ai]"`.
         validation_model: OpenAI model used by --validate_ocr.
+        validation_effort: How much the model thinks before answering, for example low, medium or high. Lower costs less but may miss more mistakes. If not set, the model's default is used.
         version: Print the version of mokuro and exit.
     """
 
@@ -67,7 +69,7 @@ def run(
             logger.error("--validate_ocr needs an OpenAI API key in the OPENAI_API_KEY environment variable")
             return
         try:
-            corrector = OpenAICorrector(model=validation_model)
+            corrector = OpenAICorrector(model=validation_model, reasoning_effort=validation_effort)
         except ImportError:
             logger.error('--validate_ocr needs the openai package. Install it with: pip install "mokuro[ai]"')
             return

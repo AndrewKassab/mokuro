@@ -45,7 +45,7 @@ CORRECTIONS_SCHEMA = {
 class OpenAICorrector:
     """Asks an OpenAI vision model for corrections to one page's OCR results."""
 
-    def __init__(self, model="gpt-5.6-sol", context_pages=3, client=None):
+    def __init__(self, model="gpt-5.6-sol", context_pages=3, reasoning_effort=None, client=None):
         if client is None:
             from openai import OpenAI  # optional dependency, installed with mokuro[ai]
 
@@ -53,9 +53,13 @@ class OpenAICorrector:
         self.client = client
         self.model = model
         self.context_pages = context_pages
+        self.reasoning_effort = reasoning_effort
 
     def __call__(self, img_path, page, previous_pages):
+        # unset, so the model's own default applies; reasoning is most of the cost of a page
+        options = {"reasoning": {"effort": self.reasoning_effort}} if self.reasoning_effort else {}
         response = self.client.responses.create(
+            **options,
             model=self.model,
             instructions=INSTRUCTIONS,
             input=[

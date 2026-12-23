@@ -22,14 +22,15 @@ class FakeGenerator:
 class FakeCorrector:
     """Stands in for OpenAICorrector, so no OpenAI client is created."""
 
-    def __init__(self, model):
+    def __init__(self, model, reasoning_effort=None):
         self.model = model
+        self.reasoning_effort = reasoning_effort
 
 
 class MissingOpenAICorrector:
     """Fails like OpenAICorrector does when the openai package isn't installed."""
 
-    def __init__(self, model):
+    def __init__(self, model, reasoning_effort=None):
         raise ImportError("No module named 'openai'")
 
 
@@ -79,6 +80,13 @@ def test_validate_ocr_passes_corrector_with_chosen_model(volume_dir, generators)
 
     (generator,) = generators
     assert generator.kwargs["corrector"].model == MODEL
+
+
+def test_validate_ocr_passes_chosen_effort_to_corrector(volume_dir, generators):
+    _run(volume_dir, validate_ocr=True, validation_effort="low")
+
+    (generator,) = generators
+    assert generator.kwargs["corrector"].reasoning_effort == "low"
 
 
 def test_without_validate_ocr_there_is_no_corrector(volume_dir, generators):

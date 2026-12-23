@@ -102,8 +102,51 @@ mokuro --parent_dir manga_title/
 --unzip: Extract volumes in zip/cbz format in their original location.
 --disable_html: Disable legacy HTML output. If True, acts as if --unzip is True.
 --as_one_file: Applies only to legacy HTML. If False, generate separate CSS and JS files instead of embedding them in the HTML file.
+--validate_ocr: Have an OpenAI model check each page and correct OCR mistakes. See [AI validation of OCR results](#ai-validation-of-ocr-results-optional).
+--validation_model: OpenAI model used by --validate_ocr.
+--validation_effort: How much the model thinks before answering, for example low, medium or high. Lower costs less but may miss more mistakes.
 --version: Print the version of mokuro and exit.
 ```
+
+## AI validation of OCR results (optional)
+
+mokuro reads one line of text at a time, so it sometimes confuses similar characters (ツ and ッ, for example) or cuts a line short.
+With `--validate_ocr`, an OpenAI model looks at each page image together with mokuro's text, and corrects the lines it clearly misread.
+It's off by default, and mokuro works the same as before without it.
+
+**Setup**
+
+```bash
+pip3 install "mokuro[ai]"
+export OPENAI_API_KEY=...   # Windows cmd: set OPENAI_API_KEY=...   PowerShell: $env:OPENAI_API_KEY="..."
+mokuro /path/to/manga/vol1 --validate_ocr
+```
+
+Put the path before `--validate_ocr` (or write `--validate_ocr=True`). Otherwise the path is read as the flag's value, and mokuro finds nothing to process.
+
+You need an API key from the [OpenAI platform](https://platform.openai.com/api-keys). A ChatGPT subscription doesn't include API usage.
+
+**Privacy and cost**
+
+- Each page image and its text are uploaded to OpenAI. Don't use this on anything you aren't comfortable sharing with them.
+- Every page is a paid API request, billed to your OpenAI account. mokuro shows a reminder before it starts.
+- Each page is checked only once. Running mokuro again on the same volume doesn't send pages that were already checked, and a page that failed is retried on the next run.
+  `--no_cache` redoes the OCR, so those pages are checked (and paid for) again.
+
+**Choosing a model**
+
+- Tested with `gpt-5.6-sol`, the default. Expect roughly $5 for a 200-page volume. Pages without text aren't sent, so most volumes cost a bit less.
+- `--validation_effort low` cost about a quarter less, with results similar to the default.
+- On a short test, cheaper models (`gpt-5.6-terra`, `gpt-5.6-luna`) changed correct text and made up words, so they aren't recommended.
+
+**What changes**
+
+- Corrected text replaces the OCR text in the `.mokuro` file, so the web reader shows the corrected version.
+- The original text is kept for reference in the `_ocr` folder.
+- Every correction is listed in `_ocr/<volume>.ai_corrections.json`: the page, the original text and the corrected text.
+  Each correction is also printed while mokuro runs.
+
+The model only corrects lines mokuro already found. It can't add text mokuro missed, or split or merge lines.
 
 ## Legacy HTML vs. new .mokuro format
 
